@@ -6,6 +6,12 @@ All notable changes to backendkit are documented here. Format:
 
 ## [Unreleased]
 
+### Changed
+
+- `CLAUDE.md`: the Graphify section becomes the suite's common one (setup, impact and callers
+  before a change, tests to run, trusting a result, verdicts on pull request findings with a
+  closing table, shared memory), as in the other Socrate repositories.
+
 ## [1.29.0] - 2026-11-27
 
 Minor release on the **v1** line: additive API only. `bff.StepUp` builds and checks a step-up
