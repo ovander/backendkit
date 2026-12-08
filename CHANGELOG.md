@@ -8,6 +8,9 @@ All notable changes to backendkit are documented here. Format:
 
 ### Changed
 
+- The toolchain is Go 1.27.5 (`toolchain go1.27.5`, and CI's toolchain jobs), for its fixes to
+  `net/http`, `mime`, `mime/multipart` and `encoding/json`. The `go` line, the importer floor,
+  stays 1.26.0: importers build with their own Go, and get these fixes by building with 1.27.5.
 - `CLAUDE.md`: the Graphify section becomes the suite's common one (setup, impact and callers
   before a change, tests to run, trusting a result, verdicts on pull request findings with a
   closing table, shared memory), as in the other Socrate repositories.
