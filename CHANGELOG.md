@@ -6,6 +6,13 @@ All notable changes to backendkit are documented here. Format:
 
 ## [Unreleased]
 
+### Fixed
+
+- The conformance suite accepts Socrate's MFA confirmation as it is since v1.16.1: `200` with the
+  first `recovery_codes` (checked non-empty), or `204` when they could not be generated and on
+  earlier versions. It required `204`, so every nightly run against Socrate `main` has failed
+  since 2026-11-26 (#133). Test only; no package changes.
+
 ### Changed
 
 - The toolchain is Go 1.27.5 (`toolchain go1.27.5`, and CI's toolchain jobs), for its fixes to

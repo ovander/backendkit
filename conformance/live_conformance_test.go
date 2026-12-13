@@ -298,6 +298,43 @@ func (l *live) bearerDo(t *testing.T, method, path, tok string, body any, want i
 
 func asString(v any) string { s, _ := v.(string); return s }
 
+// confirmMFA confirms a pending TOTP enrolment with code. Since Socrate v1.16.1
+// the confirmation answers 200 with the first recovery codes (the code just used
+// cannot be used again to ask for them), and 204 only when they could not be
+// generated, as every earlier version does. A 200 must carry a non-empty list of
+// non-empty codes.
+func (l *live) confirmMFA(t *testing.T, at, code string) {
+	t.Helper()
+	const path = "/api/profile/mfa/confirm"
+	b, _ := json.Marshal(map[string]string{"code": code})
+	req, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, l.issuer+path, strings.NewReader(string(b)))
+	req.Header.Set("Authorization", "Bearer "+at)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("POST %s: %v", path, err)
+	}
+	switch resp.StatusCode {
+	case http.StatusNoContent:
+		_ = resp.Body.Close()
+	case http.StatusOK:
+		doc := decodeBody(t, resp, http.StatusOK)
+		codes, _ := doc["recovery_codes"].([]any)
+		if len(codes) == 0 {
+			t.Fatalf("POST %s: HTTP 200 without recovery_codes: %v", path, doc)
+		}
+		for _, c := range codes {
+			if asString(c) == "" {
+				t.Fatalf("POST %s: recovery_codes holds an empty or non-string code: %v", path, codes)
+			}
+		}
+	default:
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(resp.Body)
+		t.Fatalf("POST %s: HTTP %d, want 200 with recovery_codes or 204: %.300s", path, resp.StatusCode, body)
+	}
+}
+
 func TestConformanceDiscoveryAndJWKS(t *testing.T) {
 	l := liveEnv(t)
 	// The suite's Socrate runs DPOP_MODE=observe; TestDiscovery proves that
@@ -385,7 +422,7 @@ func TestConformanceMFA(t *testing.T) {
 	if secret == "" {
 		t.Fatal("MFA enrolment returned no secret")
 	}
-	l.bearerDo(t, http.MethodPost, "/api/profile/mfa/confirm", at, map[string]string{"code": totp(t, secret, time.Now())}, http.StatusNoContent)
+	l.confirmMFA(t, at, totp(t, secret, time.Now()))
 
 	p := Params{Issuer: l.issuer, ClientID: l.plain.id, Role: "user", Scope: userScope,
 		Email: email(user), Name: "Conformance " + user, Nonce: "nonce-" + uuid.NewString()}
