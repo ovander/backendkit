@@ -15,6 +15,10 @@ All notable changes to backendkit are documented here. Format:
 
 ### Changed
 
+- Dependabot (`.github/dependabot.yml`) proposes the Go module and GitHub Actions updates weekly,
+  grouped as in ovander/go-oauth2. backendkit had none, so its dependencies were only updated by
+  hand (logrus has stayed at 1.9.3, 1.10.2 being out). A module update that raises the `go` line,
+  the importer floor, is to be refused or postponed: the file says so.
 - The toolchain is Go 1.27.5 (`toolchain go1.27.5`, and CI's toolchain jobs), for its fixes to
   `net/http`, `mime`, `mime/multipart` and `encoding/json`. The `go` line, the importer floor,
   stays 1.26.0: importers build with their own Go, and get these fixes by building with 1.27.5.
