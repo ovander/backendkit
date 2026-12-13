@@ -1,0 +1,35 @@
+# Dependabot keeps backendkit's module graph and the workflow actions current, as in
+# ovander/go-oauth2. Security updates are opened as soon as an advisory is published (enable
+# "Dependabot security updates" in the repository settings); the version updates below are
+# batched weekly.
+#
+# backendkit is a library: the `go` line in go.mod is the floor every importer needs, and it is
+# not raised without a reason recorded in the changelog (CLAUDE.md). A module update can require
+# a newer Go and raise that line in its pull request: check the go.mod diff of every Dependabot
+# pull request, and refuse or postpone one that moves the `go` line. The "Build & Test (floor)"
+# job builds on whatever line the pull request leaves.
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: chore
+      include: scope
+    groups:
+      go-minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    commit-message:
+      prefix: ci
+    groups:
+      actions:
+        patterns: ["*"]
