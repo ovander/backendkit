@@ -6,6 +6,14 @@ All notable changes to backendkit are documented here. Format:
 
 ## [Unreleased]
 
+## [1.30.0] - 2026-12-16
+
+Minor release on the **v1** line: no API change. Dependency minimums move up (logrus 1.10.2, jwt
+5.4.0, gorm 1.31.2, pgx 5.13.0, prometheus 1.25.0), the toolchain is Go 1.27.5, the conformance
+suite accepts Socrate's MFA confirmation with recovery codes, and Dependabot keeps the module
+current. The `go` line, the importer floor, stays 1.26.0. No changed signature and no changed
+default.
+
 ### Fixed
 
 - The conformance suite accepts Socrate's MFA confirmation as it is since v1.16.1: `200` with the
@@ -15,6 +23,12 @@ All notable changes to backendkit are documented here. Format:
 
 ### Changed
 
+- **Dependencies** (Dependabot, #143, #144): `golang-jwt/jwt/v5` 5.4.0 (stricter parsing: a token
+  segment with a line break is rejected), `sirupsen/logrus` 1.10.2, `gorm.io/gorm` 1.31.2,
+  `jackc/pgx/v5` 5.13.0, `prometheus/client_golang` 1.25.0, `golang.org/x/sync` 0.25.0 and
+  `golang.org/x/time` 0.16.0. Through minimal version selection an importer now gets at least
+  these versions; an importer can always require newer ones itself. CI runs on
+  `actions/checkout`, `setup-go` and `upload-artifact` v7 and `github-script` v9 (#142).
 - Dependabot (`.github/dependabot.yml`) proposes the Go module and GitHub Actions updates weekly,
   grouped as in ovander/go-oauth2. backendkit had none, so its dependencies were only updated by
   hand (logrus has stayed at 1.9.3, 1.10.2 being out). A module update that raises the `go` line,
