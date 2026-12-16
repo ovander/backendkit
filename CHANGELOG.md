@@ -6,6 +6,20 @@ All notable changes to backendkit are documented here. Format:
 
 ## [Unreleased]
 
+### Added
+
+- **`jwtauth`: `(*Middleware).ScopeGuard(scopes...)`**, a per-route-group scope check, so one
+  `Middleware` can serve groups with different scope needs (`RequireScopes` applies to every
+  route behind its `Middleware`). Mounted after `Handler`, it answers like `RequireScopes`: 403
+  `insufficient_scope` with a `WWW-Authenticate` header naming its scopes, through the
+  configured error writer. It reads only the scopes of the token `Handler` validated, which
+  `Handler` now records under an unexported context key once every check has passed: scopes set
+  in the context by other code (`ctxutil.WithScopes`) do not count, and a request that did not
+  pass `Handler` gets 401. Given no non-empty scope it rejects every request and logs an error
+  (fail closed). Additive API: new method `ScopeGuard`; `RequireScopes` is unchanged (its
+  checks now share helpers with the guard). It completes #116, from the unmerged
+  `feat/jwtauth-scopes-116` draft.
+
 ## [1.30.0] - 2026-12-16
 
 Minor release on the **v1** line: no API change. Dependency minimums move up (logrus 1.10.2, jwt

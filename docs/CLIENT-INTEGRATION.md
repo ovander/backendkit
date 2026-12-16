@@ -258,6 +258,19 @@ token without every listed scope gets **403** `insufficient_scope`. Socrate
 v1.14.0 or later issues such application-defined scopes (`<namespace>:<name>`)
 to the clients whose `allowed_scopes` list them, when they request them.
 
+When one `Middleware` serves several route groups with different scope needs,
+mount `ScopeGuard` after `Handler` on each group instead (backendkit v1.31.0+):
+
+```go
+r.Use(auth.Handler)
+r.With(auth.ScopeGuard("my-api:worker")).Mount("/internal", workerRouter)
+r.With(auth.ScopeGuard("my-api:reports")).Mount("/reports", reportsRouter)
+```
+
+It answers like `RequireScopes` (403 `insufficient_scope`), checks only the
+scopes of the token `Handler` validated, and rejects with 401 a request that
+did not pass `Handler`.
+
 On the calling side (backendkit v1.27.0 or later):
 first register the scope in the calling client's `allowed_scopes` in Socrate
 (v1.14.0 or later), then request it with `ServiceTokenWithScopes`; the plain
@@ -1435,7 +1448,7 @@ Proxy every admin/user-management action through your backend so you can apply
 your own authorization first.
 
 **A service account gets 403 `insufficient_scope`.** The route group has
-`jwtauth.RequireScopes` and the token lacks a listed scope (the
+`jwtauth.RequireScopes` or a `ScopeGuard`, and the token lacks a listed scope (the
 `WWW-Authenticate` header names them). Add the scope to the calling client's
 `allowed_scopes` in Socrate (an application-defined `<namespace>:<name>` scope
 needs Socrate v1.14.0 or later), have the caller request it

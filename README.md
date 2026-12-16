@@ -108,7 +108,7 @@ to Socrate (`bff`, `pep`) and `ailang` for `aigateway`.
 | Expose Prometheus RED metrics keyed by route pattern (same metric scheme as Socrate) | [`httpware.Metrics`](#httpware) + `httpware.MetricsHandler` |
 | Guarantee a tenant on tenant-scoped routes | [`httpware.RequireTenant`](#httpware) |
 | Gate routes by role/permission | [`httpware.RBAC`](#httpware) |
-| Reserve a route group to a service account by OAuth scope | [`jwtauth.RequireScopes`](#jwtauth) |
+| Reserve a route group to a service account by OAuth scope | [`jwtauth.RequireScopes`](#jwtauth), or [`Middleware.ScopeGuard`](#jwtauth) per route group |
 | Get a service-account token carrying a given scope, to call such a route | [`socrate.Client.ServiceTokenWithScopes`](#socrate) |
 | Gate routes or features by commercial plan | [`tiering`](#tiering) |
 | Return consistent JSON errors | [`apierror`](#apierror) |
@@ -691,7 +691,11 @@ auth := jwtauth.New(jwksURL, issuer, logger,
   gets **403** (RFC 6750 `insufficient_scope`, with a `WWW-Authenticate` header naming the
   scopes) through the configured error writer. Use it on the route group of a service account,
   e.g. `jwtauth.New(jwksURL, issuer, log, jwtauth.WithAudience("my-api"), jwtauth.RequireScopes("my-api:worker"))`.
-  Called with no non-empty scope it rejects every token (fail closed). Without `RequireScopes`, a
+  Called with no non-empty scope it rejects every token (fail closed). To give route groups
+  behind one `Middleware` different scope needs, mount `auth.ScopeGuard(s, …)` after
+  `auth.Handler` on each group (`r.With(auth.ScopeGuard("my-api:worker")).Mount(…)`): same
+  403, but it checks only the scopes of the token `Handler` validated (scopes set in the context
+  by other code do not count), and a request that did not pass `Handler` gets 401. Without `RequireScopes`, a
   malformed `scope`/`scp` claim is ignored, so existing callers see no change. Socrate v1.14.0
   or later issues application-defined scopes such as `my-api:worker` (`<namespace>:<name>`) to
   the clients whose `allowed_scopes` list them, when they request them (the calling service
@@ -1215,7 +1219,7 @@ scripts/conformance-local.sh
 | **Service-account call errors with "AppID must be set"** | Set `AppID` in `ClientConfig` (`SOCRATE_APP_ID`). The `/api/admin/apps` lookup needs a human-admin JWT, so a service token cannot resolve the app ID at runtime. |
 | **Rate limiter never limits** | `RateLimiter` keys on the tenant UUID and lets requests through when none is present. Place `rl.Handler` **after** `auth.Handler` so `tenant_id` is already in context. |
 | **`tiering.Gate` always allows / always denies** | The gate reads the plan from context (`ctxutil.GetUserPlan`); confirm auth runs before the gate and that your `PlanRegistry` contains the plan names you check. Unknown plans normalise to the lowest tier. |
-| **`403 insufficient_scope` from `jwtauth`** | The middleware has `RequireScopes` and the token lacks one of the scopes (the `WWW-Authenticate` header names them). Grant the scope to the calling client in Socrate (`allowed_scopes`; an application-defined `<namespace>:<name>` scope needs Socrate v1.14.0 or later), have the caller request it (`ServiceTokenWithScopes`; `ServiceToken` requests none and gets `api`), then check that the token's `scope` claim carries it. |
+| **`403 insufficient_scope` from `jwtauth`** | The middleware has `RequireScopes` (or the route group a `ScopeGuard`) and the token lacks one of the scopes (the `WWW-Authenticate` header names them). Grant the scope to the calling client in Socrate (`allowed_scopes`; an application-defined `<namespace>:<name>` scope needs Socrate v1.14.0 or later), have the caller request it (`ServiceTokenWithScopes`; `ServiceToken` requests none and gets `api`), then check that the token's `scope` claim carries it. |
 | **`ServiceTokenWithScopes` returns `ErrScopeNotGranted`** | Socrate answered `invalid_scope` (the scope is not in the client's `allowed_scopes`, or Socrate is older than v1.14.0 for an application-defined scope), or its response granted fewer scopes than requested. Register the scope for the client in Socrate. |
 | **BFF answers 403 on `POST`/`PUT`/`DELETE`** | The request lacks the session's CSRF token in `X-CSRF-Token`. Give the SPA the token (for example in your `/bff/session` response) and send it on every unsafe request. |
 | **Every `pep` check answers 401** | `pep` runs before `jwtauth`, so there is no user token in context. Mount `auth.Handler` first. |
