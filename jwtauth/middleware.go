@@ -402,7 +402,15 @@ func WithNegativeCacheTTL(d time.Duration) Option {
 // It does the same when no WithAudience option is given: without it a token
 // issued to another application on the same Socrate validates here, and its
 // role claim (the user's role in that application) is trusted.
+//
+// A nil logger discards the middleware's logs; requests are still rejected
+// and answered as usual.
 func New(jwksURL, issuer string, logger *logrus.Entry, opts ...Option) *Middleware {
+	if logger == nil {
+		discard := logrus.New()
+		discard.SetOutput(io.Discard)
+		logger = logrus.NewEntry(discard)
+	}
 	m := &Middleware{
 		jwksURL:            jwksURL,
 		issuer:             issuer,

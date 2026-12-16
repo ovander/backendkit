@@ -20,6 +20,14 @@ All notable changes to backendkit are documented here. Format:
   checks now share helpers with the guard). It completes #116, from the unmerged
   `feat/jwtauth-scopes-116` draft.
 
+### Fixed
+
+- **`jwtauth`: a nil logger no longer makes a rejection panic.** `New` accepted a nil
+  `*logrus.Entry` (its startup warnings check for it), but `Handler` dereferenced it on the first
+  rejected request, a missing token included, and `ScopeGuard`'s 401 and 403 paths would too
+  (Graphify review findings on #146). `New` now substitutes a logger that discards its output, so
+  every rejection is answered as usual.
+
 ## [1.30.0] - 2026-12-16
 
 Minor release on the **v1** line: no API change. Dependency minimums move up (logrus 1.10.2, jwt

@@ -175,3 +175,41 @@ func TestScopeGuard_LogsWhenGivenNoScope(t *testing.T) {
 		t.Errorf("expected the fail-closed error, got: %s", buf.String())
 	}
 }
+
+// A nil logger is accepted by New: no rejection path may panic, the guard's
+// included.
+func TestNilLogger_RejectionsDoNotPanic(t *testing.T) {
+	key := generateTestKey(t)
+	srv := jwksServer(t, "k1", key)
+	defer srv.Close()
+	m := jwtauth.New(srv.URL, "", nil)
+	ok := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
+	lacking := signToken(t, key, "k1", jwt.MapClaims{"sub": "app:7", "scope": "b", "exp": time.Now().Add(time.Hour).Unix()})
+	for name, tc := range map[string]struct {
+		h     http.Handler
+		token string
+		code  int
+	}{
+		"Handler, no token":          {m.Handler(ok), "", http.StatusUnauthorized},
+		"guard without Handler":      {m.ScopeGuard("a")(ok), "", http.StatusUnauthorized},
+		"guard, token lacking scope": {m.Handler(m.ScopeGuard("a")(ok)), lacking, http.StatusForbidden},
+		"guard given no scope":       {m.Handler(m.ScopeGuard()(ok)), lacking, http.StatusForbidden},
+	} {
+		t.Run(name, func(t *testing.T) {
+			defer func() {
+				if p := recover(); p != nil {
+					t.Fatalf("panicked with a nil logger: %v", p)
+				}
+			}()
+			r := httptest.NewRequest(http.MethodGet, "/", nil)
+			if tc.token != "" {
+				r.Header.Set("Authorization", "Bearer "+tc.token)
+			}
+			w := httptest.NewRecorder()
+			tc.h.ServeHTTP(w, r)
+			if w.Code != tc.code {
+				t.Errorf("code = %d, want %d", w.Code, tc.code)
+			}
+		})
+	}
+}
