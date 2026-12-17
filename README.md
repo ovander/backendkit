@@ -754,7 +754,7 @@ built this way.
 |---|---|
 | No or expired session | `ProxyWithSession` answers **401**; it never forwards the request (opt-out: `AllowPassthrough`) |
 | CSRF | Unsafe methods need the session's token in `X-CSRF-Token` (constant-time compare), else **403** |
-| Cookie | `HttpOnly`, `SameSite=Strict`, and `__Host-` prefixed when `Secure` |
+| Cookie | `HttpOnly`, `SameSite=Strict`, and `__Host-` prefixed when `Secure`; `CookieConfig.Lax` opts in to `SameSite=Lax`, so that a link from another site arrives signed in (unsafe requests still need the CSRF token) |
 | Login CSRF / session swap | `LoginBinding` accepts a callback only from the browser that started the login |
 | Open redirect | `SanitizeReturnTo` keeps only same-site paths such as `/dashboard?x=1`; absolute URLs, `//host`, backslash and control-character tricks all become `/` |
 | Token refresh | Proactive, coalesced per session, detached from the triggering request, and written through to the store so the rotated refresh token is kept. Only a refresh the server rejects (`IsFatalRefreshError`) ends the session; a transient failure answers 502 and keeps it |

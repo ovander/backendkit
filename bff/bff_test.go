@@ -572,6 +572,31 @@ func TestCookieHostPrefix(t *testing.T) {
 	}
 }
 
+// TestCookieLax: an application may opt in to SameSite=Lax, so that a link
+// from another site (a webmail) arrives signed in; set and cleared alike.
+// Without the option the cookie stays Strict.
+func TestCookieLax(t *testing.T) {
+	for _, c := range []struct {
+		cfg  CookieConfig
+		want http.SameSite
+	}{
+		{CookieConfig{Name: "sess", Secure: true}, http.SameSiteStrictMode},
+		{CookieConfig{Name: "sess", Secure: true, Lax: true}, http.SameSiteLaxMode},
+	} {
+		for name, write := range map[string]func(http.ResponseWriter){
+			"set":   func(w http.ResponseWriter) { c.cfg.SetSession(w, "v") },
+			"clear": func(w http.ResponseWriter) { c.cfg.ClearSession(w) },
+		} {
+			rec := httptest.NewRecorder()
+			write(rec)
+			ck := rec.Result().Cookies()[0]
+			if ck.SameSite != c.want || !ck.HttpOnly || !ck.Secure {
+				t.Errorf("Lax=%v %s: SameSite %v HttpOnly %v Secure %v", c.cfg.Lax, name, ck.SameSite, ck.HttpOnly, ck.Secure)
+			}
+		}
+	}
+}
+
 // ensure the proxy type is what we expect (compile-time guard).
 var _ = httputil.ReverseProxy{}
 
