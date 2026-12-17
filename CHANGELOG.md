@@ -6,6 +6,10 @@ All notable changes to backendkit are documented here. Format:
 
 ## [Unreleased]
 
+- `bff.CookieConfig.Lax` (opt-in) emits the session cookie with `SameSite=Lax`, so that a link from
+  another site (a webmail) opens the application signed in; the default stays `SameSite=Strict`,
+  and unsafe requests still need the CSRF token. Additive API change.
+
 ## [1.30.0] - 2026-12-16
 
 Minor release on the **v1** line: no API change. Dependency minimums move up (logrus 1.10.2, jwt

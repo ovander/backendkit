@@ -622,7 +622,7 @@ to a BFF yet.
 
 The BFF is the confidential OAuth client. It runs Authorization Code + PKCE
 server-side, keeps the tokens in a server-side session, and gives the browser
-only an opaque `HttpOnly`, `SameSite=Strict`, `__Host-` session cookie. The SPA
+only an opaque `HttpOnly`, `SameSite=Strict` (or `Lax` with `CookieConfig.Lax`), `__Host-` session cookie. The SPA
 calls same-origin paths; the BFF looks up the session, refreshes the access
 token when it is about to expire, and forwards the request to your API with
 `Authorization: Bearer` attached. Your API validates that token with `jwtauth`
