@@ -6,6 +6,13 @@ All notable changes to backendkit are documented here. Format:
 
 ## [Unreleased]
 
+## [1.31.0] - 2026-12-18
+
+Minor release on the **v1** line: one additive option, no changed signature and no changed
+default. The `go` line, the importer floor, stays 1.26.0.
+
+### Added
+
 - `bff.CookieConfig.Lax` (opt-in) emits the session cookie with `SameSite=Lax`, so that a link from
   another site (a webmail) opens the application signed in; the default stays `SameSite=Strict`,
   and unsafe requests still need the CSRF token. Additive API change.
