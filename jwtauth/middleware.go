@@ -329,6 +329,9 @@ func (m *Middleware) ScopeGuard(scopes ...string) func(http.Handler) http.Handle
 	if len(required) == 0 && m.logger != nil {
 		m.logger.Error("jwtauth: ScopeGuard was given no valid scope — every request is rejected")
 	}
+	if bad := invalidScopeTokens(required); len(bad) > 0 && m.logger != nil {
+		m.logger.Errorf("jwtauth: ScopeGuard was given scopes that are not valid scope-tokens %q — no token can carry them, every request is rejected", bad)
+	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			v, ok := r.Context().Value(validatedScopesKey{}).(validatedScopes)
@@ -344,6 +347,24 @@ func (m *Middleware) ScopeGuard(scopes ...string) func(http.Handler) http.Handle
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+// invalidScopeTokens returns the scopes that are not RFC 6749 §3.3
+// scope-tokens (1*( %x21 / %x23-5B / %x5D-7E ): no space, double quote,
+// backslash or control character). A token's scope claim is split on spaces,
+// so such a scope can never be carried and a requirement naming it rejects
+// every token.
+func invalidScopeTokens(scopes []string) []string {
+	var bad []string
+	for _, sc := range scopes {
+		for i := 0; i < len(sc); i++ {
+			if c := sc[i]; c < 0x21 || c == 0x22 || c == 0x5C || c > 0x7E {
+				bad = append(bad, sc)
+				break
+			}
+		}
+	}
+	return bad
 }
 
 // normalizeScopes trims scopes and drops empty values and duplicates.
@@ -437,6 +458,9 @@ func New(jwksURL, issuer string, logger *logrus.Entry, opts ...Option) *Middlewa
 	}
 	if m.requiredScopesSet && len(m.requiredScopes) == 0 && logger != nil {
 		logger.Error("jwtauth: RequireScopes was given no scope — every token is rejected")
+	}
+	if bad := invalidScopeTokens(m.requiredScopes); len(bad) > 0 && logger != nil {
+		logger.Errorf("jwtauth: RequireScopes was given scopes that are not valid scope-tokens %q — no token can carry them, every token is rejected", bad)
 	}
 	if m.tenantClaimSet && m.tenantClaim == "" && logger != nil {
 		logger.Error("jwtauth: WithTenantClaim was given an empty claim name — every token is rejected")

@@ -245,3 +245,38 @@ func TestScopeGuard_OtherMiddlewaresTokenDoesNotCount(t *testing.T) {
 		})
 	}
 }
+
+// A configured scope that cannot be a scope-token (RFC 6749 §3.3: no space, no
+// quote or backslash, no control character) can never match: the requirement
+// still rejects every token, and an error says why, for RequireScopes and
+// ScopeGuard alike.
+func TestScopes_InvalidConfiguredScopeIsLogged(t *testing.T) {
+	var buf bytes.Buffer
+	l := logrus.New()
+	l.SetOutput(&buf)
+	entry := logrus.NewEntry(l)
+
+	m := jwtauth.New("http://example/jwks.json", "https://issuer.example", entry, jwtauth.WithAudience("app"), jwtauth.RequireScopes("my-api:read"))
+	_ = m.ScopeGuard("reports:read", "a")
+	if buf.Len() != 0 {
+		t.Fatalf("expected no log with valid scopes, got: %s", buf.String())
+	}
+
+	_ = jwtauth.New("http://example/jwks.json", "https://issuer.example", entry, jwtauth.WithAudience("app"), jwtauth.RequireScopes("my-api read"))
+	if !strings.Contains(buf.String(), "my-api read") || !strings.Contains(buf.String(), "every token is rejected") {
+		t.Errorf("RequireScopes: expected an error naming the invalid scope, got: %s", buf.String())
+	}
+	buf.Reset()
+	_ = m.ScopeGuard("ok", `bad"quote`)
+	if out := buf.String(); !strings.Contains(out, "not valid scope-tokens") || !strings.Contains(out, "bad") || !strings.Contains(out, "every request is rejected") {
+		t.Errorf("ScopeGuard: expected an error naming the invalid scope, got: %s", buf.String())
+	}
+}
+
+// An invalid configured scope keeps rejecting: a token cannot satisfy it.
+func TestScopeGuard_InvalidScopeStillRejects(t *testing.T) {
+	res := guardRequest(t, nil, []string{"my-api read"}, jwt.MapClaims{"scope": "my-api read"}, nil)
+	if res.code != http.StatusForbidden || res.reachedUp {
+		t.Fatalf("code = %d, reached = %v", res.code, res.reachedUp)
+	}
+}
