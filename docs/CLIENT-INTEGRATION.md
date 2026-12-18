@@ -259,7 +259,7 @@ v1.14.0 or later issues such application-defined scopes (`<namespace>:<name>`)
 to the clients whose `allowed_scopes` list them, when they request them.
 
 When one `Middleware` serves several route groups with different scope needs,
-mount `ScopeGuard` after `Handler` on each group instead (backendkit v1.31.0+):
+mount `ScopeGuard` after `Handler` on each group instead (backendkit v1.32.0+):
 
 ```go
 r.Use(auth.Handler)
@@ -268,8 +268,9 @@ r.With(auth.ScopeGuard("my-api:reports")).Mount("/reports", reportsRouter)
 ```
 
 It answers like `RequireScopes` (403 `insufficient_scope`), checks only the
-scopes of the token `Handler` validated, and rejects with 401 a request that
-did not pass `Handler`.
+scopes of the token the same `Middleware`'s `Handler` validated, and rejects
+with 401 a request that did not pass it (another `Middleware`'s validation does
+not count).
 
 On the calling side (backendkit v1.27.0 or later):
 first register the scope in the calling client's `allowed_scopes` in Socrate
@@ -635,7 +636,7 @@ to a BFF yet.
 
 The BFF is the confidential OAuth client. It runs Authorization Code + PKCE
 server-side, keeps the tokens in a server-side session, and gives the browser
-only an opaque `HttpOnly`, `SameSite=Strict`, `__Host-` session cookie. The SPA
+only an opaque `HttpOnly`, `SameSite=Strict` (or `Lax` with `CookieConfig.Lax`), `__Host-` session cookie. The SPA
 calls same-origin paths; the BFF looks up the session, refreshes the access
 token when it is about to expire, and forwards the request to your API with
 `Authorization: Bearer` attached. Your API validates that token with `jwtauth`

@@ -14,6 +14,20 @@ type CookieConfig struct {
 	// MaxAge in seconds for the cookie. Server-side idle/absolute expiry is the
 	// real bound; this is only the browser-side hint.
 	MaxAge int
+	// Lax emits the cookie with SameSite=Lax instead of the default Strict, so
+	// that a top-level navigation from another site (a link in a webmail)
+	// arrives signed in. Cross-site unsafe requests still carry no cookie, and
+	// the gateway still requires the CSRF token on them. Opt-in: false keeps
+	// SameSite=Strict.
+	Lax bool
+}
+
+// sameSite is the cookie's SameSite mode: Strict unless Lax is chosen.
+func (c CookieConfig) sameSite() http.SameSite {
+	if c.Lax {
+		return http.SameSiteLaxMode
+	}
+	return http.SameSiteStrictMode
 }
 
 // CookieName returns the on-the-wire cookie name, applying the __Host- prefix
@@ -26,8 +40,8 @@ func (c CookieConfig) CookieName() string {
 	return c.Name
 }
 
-// SetSession writes the session cookie: HttpOnly, SameSite=Strict, Path=/, and
-// Secure + __Host- in production.
+// SetSession writes the session cookie: HttpOnly, SameSite=Strict (Lax when
+// chosen), Path=/, and Secure + __Host- in production.
 func (c CookieConfig) SetSession(w http.ResponseWriter, value string) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     c.CookieName(),
@@ -35,7 +49,7 @@ func (c CookieConfig) SetSession(w http.ResponseWriter, value string) {
 		Path:     "/",
 		HttpOnly: true,
 		Secure:   c.Secure,
-		SameSite: http.SameSiteStrictMode,
+		SameSite: c.sameSite(),
 		MaxAge:   c.MaxAge,
 	})
 }
@@ -48,7 +62,7 @@ func (c CookieConfig) ClearSession(w http.ResponseWriter) {
 		Path:     "/",
 		HttpOnly: true,
 		Secure:   c.Secure,
-		SameSite: http.SameSiteStrictMode,
+		SameSite: c.sameSite(),
 		MaxAge:   -1,
 	})
 }

@@ -140,7 +140,7 @@ to Socrate (`bff`, `pep`) and `ailang` for `aigateway`.
 ## Installation
 
 ```bash
-go get github.com/ovander/backendkit@v1.30.0
+go get github.com/ovander/backendkit@v1.31.0
 ```
 
 ```go
@@ -149,7 +149,7 @@ module github.com/your-org/my-service
 
 go 1.26.0
 
-require github.com/ovander/backendkit v1.30.0
+require github.com/ovander/backendkit v1.31.0
 ```
 
 ---
@@ -695,7 +695,7 @@ auth := jwtauth.New(jwksURL, issuer, logger,
   behind one `Middleware` different scope needs, mount `auth.ScopeGuard(s, …)` after
   `auth.Handler` on each group (`r.With(auth.ScopeGuard("my-api:worker")).Mount(…)`): same
   403, but it checks only the scopes of the token `Handler` validated (scopes set in the context
-  by other code do not count), and a request that did not pass `Handler` gets 401. Without `RequireScopes`, a
+  by other code do not count), and a request that did not pass this `Middleware`'s own `Handler` gets 401. Without `RequireScopes`, a
   malformed `scope`/`scp` claim is ignored, so existing callers see no change. Socrate v1.14.0
   or later issues application-defined scopes such as `my-api:worker` (`<namespace>:<name>`) to
   the clients whose `allowed_scopes` list them, when they request them (the calling service
@@ -758,7 +758,7 @@ built this way.
 |---|---|
 | No or expired session | `ProxyWithSession` answers **401**; it never forwards the request (opt-out: `AllowPassthrough`) |
 | CSRF | Unsafe methods need the session's token in `X-CSRF-Token` (constant-time compare), else **403** |
-| Cookie | `HttpOnly`, `SameSite=Strict`, and `__Host-` prefixed when `Secure` |
+| Cookie | `HttpOnly`, `SameSite=Strict`, and `__Host-` prefixed when `Secure`; `CookieConfig.Lax` opts in to `SameSite=Lax`, so that a link from another site arrives signed in (unsafe requests still need the CSRF token) |
 | Login CSRF / session swap | `LoginBinding` accepts a callback only from the browser that started the login |
 | Open redirect | `SanitizeReturnTo` keeps only same-site paths such as `/dashboard?x=1`; absolute URLs, `//host`, backslash and control-character tricks all become `/` |
 | Token refresh | Proactive, coalesced per session, detached from the triggering request, and written through to the store so the rotated refresh token is kept. Only a refresh the server rejects (`IsFatalRefreshError`) ends the session; a transient failure answers 502 and keeps it |
