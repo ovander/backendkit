@@ -21,6 +21,13 @@ All notable changes to backendkit are documented here. Format:
   checks now share helpers with the guard). It completes #116, from the unmerged
   `feat/jwtauth-scopes-116` draft.
 
+### Changed
+
+- **`jwtauth`: `New` and `ScopeGuard` no longer check for a nil logger** before logging their
+  configuration warnings and errors. `New` replaces a nil logger with one that discards its
+  output before any of them, so the checks could never fail (Graphify cleanup finding on #146).
+  No behaviour change.
+
 ### Fixed
 
 - **`jwtauth`: a nil logger no longer makes a rejection panic.** `New` accepted a nil
