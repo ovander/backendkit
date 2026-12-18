@@ -296,17 +296,86 @@ func WithTenantClaim(name string) Option {
 //
 // Empty strings and duplicates are ignored. Fail closed: when no non-empty
 // scope is given, every token is rejected (and New logs an error) rather than
-// the check being disabled. The last RequireScopes passed to New wins.
+// the check being disabled. The last RequireScopes passed to New wins. To give
+// route groups behind one Middleware different scope needs, use
+// Middleware.ScopeGuard instead.
 func RequireScopes(scopes ...string) Option {
 	return func(m *Middleware) {
-		var set []string
-		for _, sc := range scopes {
-			if sc = strings.TrimSpace(sc); sc != "" && !slices.Contains(set, sc) {
-				set = append(set, sc)
+		m.requiredScopes, m.requiredScopesSet = normalizeScopes(scopes), true
+	}
+}
+
+// ScopeGuard returns a middleware that lets a request through only when the
+// token Handler validated carries every one of scopes, so that one Middleware
+// can serve several route groups with different scope needs:
+//
+//	r.Use(auth.Handler)
+//	r.With(auth.ScopeGuard("my-api:worker")).Mount("/internal", workerRouter)
+//
+// Mount it after the same Middleware's Handler. It reads the scopes of the
+// token that Handler validated, which Handler records for it alone: scopes set
+// in the request context by other code (ctxutil.WithScopes) do not count. A
+// request that did not pass this Middleware's Handler, including one validated
+// only by another Middleware, is rejected with 401. A token that lacks one of the scopes, or whose
+// scope or scp claim has an unexpected JSON type, is rejected with 403 (RFC
+// 6750 §3.1 insufficient_scope) through the Middleware's error writer, with a
+// WWW-Authenticate header naming the guard's scopes, as with RequireScopes.
+//
+// Empty strings and duplicates are ignored. Fail closed: when no non-empty
+// scope is given, every request is rejected with 403 and an error is logged
+// when ScopeGuard is called.
+func (m *Middleware) ScopeGuard(scopes ...string) func(http.Handler) http.Handler {
+	required := normalizeScopes(scopes)
+	if len(required) == 0 && m.logger != nil {
+		m.logger.Error("jwtauth: ScopeGuard was given no valid scope — every request is rejected")
+	}
+	if bad := invalidScopeTokens(required); len(bad) > 0 && m.logger != nil {
+		m.logger.Errorf("jwtauth: ScopeGuard was given scopes that are not valid scope-tokens %q — no token can carry them, every request is rejected", bad)
+	}
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			v, ok := r.Context().Value(validatedScopesKey{}).(validatedScopes)
+			if !ok || v.by != m {
+				m.logger.Warn("scope guard reached without a token validated by this Middleware's Handler")
+				m.writeError(w, r, apierror.Unauthorized("missing or invalid authorization header"))
+				return
+			}
+			if missing := missingFrom(required, v.scopes, v.err); missing != nil {
+				m.rejectInsufficientScope(w, r, required, missing)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+// invalidScopeTokens returns the scopes that are not RFC 6749 §3.3
+// scope-tokens (1*( %x21 / %x23-5B / %x5D-7E ): no space, double quote,
+// backslash or control character). A token's scope claim is split on spaces,
+// so such a scope can never be carried and a requirement naming it rejects
+// every token.
+func invalidScopeTokens(scopes []string) []string {
+	var bad []string
+	for _, sc := range scopes {
+		for i := 0; i < len(sc); i++ {
+			if c := sc[i]; c < 0x21 || c == 0x22 || c == 0x5C || c > 0x7E {
+				bad = append(bad, sc)
+				break
 			}
 		}
-		m.requiredScopes, m.requiredScopesSet = set, true
 	}
+	return bad
+}
+
+// normalizeScopes trims scopes and drops empty values and duplicates.
+func normalizeScopes(scopes []string) []string {
+	var set []string
+	for _, sc := range scopes {
+		if sc = strings.TrimSpace(sc); sc != "" && !slices.Contains(set, sc) {
+			set = append(set, sc)
+		}
+	}
+	return set
 }
 
 // WithLeeway sets the clock-skew tolerance applied to time-based claim checks
@@ -355,7 +424,15 @@ func WithNegativeCacheTTL(d time.Duration) Option {
 // It does the same when no WithAudience option is given: without it a token
 // issued to another application on the same Socrate validates here, and its
 // role claim (the user's role in that application) is trusted.
+//
+// A nil logger discards the middleware's logs; requests are still rejected
+// and answered as usual.
 func New(jwksURL, issuer string, logger *logrus.Entry, opts ...Option) *Middleware {
+	if logger == nil {
+		discard := logrus.New()
+		discard.SetOutput(io.Discard)
+		logger = logrus.NewEntry(discard)
+	}
 	m := &Middleware{
 		jwksURL:            jwksURL,
 		issuer:             issuer,
@@ -381,6 +458,9 @@ func New(jwksURL, issuer string, logger *logrus.Entry, opts ...Option) *Middlewa
 	}
 	if m.requiredScopesSet && len(m.requiredScopes) == 0 && logger != nil {
 		logger.Error("jwtauth: RequireScopes was given no scope — every token is rejected")
+	}
+	if bad := invalidScopeTokens(m.requiredScopes); len(bad) > 0 && logger != nil {
+		logger.Errorf("jwtauth: RequireScopes was given scopes that are not valid scope-tokens %q — no token can carry them, every token is rejected", bad)
 	}
 	if m.tenantClaimSet && m.tenantClaim == "" && logger != nil {
 		logger.Error("jwtauth: WithTenantClaim was given an empty claim name — every token is rejected")
@@ -422,9 +502,7 @@ func (m *Middleware) Handler(next http.Handler) http.Handler {
 
 		if m.requiredScopesSet {
 			if missing := m.missingScopes(claims); missing != nil {
-				m.logger.WithField("missing_scopes", missing).Warn("token lacks a required scope")
-				w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Bearer error="insufficient_scope", scope=%q`, strings.Join(m.requiredScopes, " ")))
-				m.writeError(w, r, apierror.Forbidden("insufficient scope"))
+				m.rejectInsufficientScope(w, r, m.requiredScopes, missing)
 				return
 			}
 		}
@@ -486,6 +564,14 @@ func (m *Middleware) Handler(next http.Handler) http.Handler {
 		if aud := m.acceptedAudiences(claims.Audience); len(aud) > 0 {
 			ctx = ctxutil.WithAudiences(ctx, aud)
 		}
+
+		// Record the validated token's own scopes for ScopeGuard, under a key
+		// only this package sets, once every check above has passed.
+		ctx = context.WithValue(ctx, validatedScopesKey{}, validatedScopes{
+			by:     m,
+			scopes: append([]string(nil), claims.scopes...),
+			err:    claims.scopesErr,
+		})
 
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
@@ -581,19 +667,51 @@ func (m *Middleware) validateToken(tokenString string) (*SocrateClaims, error) {
 // scope when its scope claims are malformed, and a non-nil empty slice when
 // RequireScopes was given none (fail closed); nil means the token passes.
 func (m *Middleware) missingScopes(claims *SocrateClaims) []string {
-	if len(m.requiredScopes) == 0 {
+	return missingFrom(m.requiredScopes, claims.scopes, claims.scopesErr)
+}
+
+// missingFrom returns the required scopes a token's scopes lack, every
+// required scope when scopesErr is set (malformed scope claims), and a non-nil
+// empty slice when nothing is required (fail closed); nil means the token
+// passes.
+func missingFrom(required, scopes []string, scopesErr error) []string {
+	if len(required) == 0 {
 		return []string{}
 	}
-	if claims.scopesErr != nil {
-		return m.requiredScopes
+	if scopesErr != nil {
+		return required
 	}
 	var missing []string
-	for _, sc := range m.requiredScopes {
-		if !slices.Contains(claims.scopes, sc) {
+	for _, sc := range required {
+		if !slices.Contains(scopes, sc) {
 			missing = append(missing, sc)
 		}
 	}
 	return missing
+}
+
+// rejectInsufficientScope writes the 403 (RFC 6750 §3.1 insufficient_scope)
+// for a token that lacks some of required, naming required in the
+// WWW-Authenticate challenge.
+func (m *Middleware) rejectInsufficientScope(w http.ResponseWriter, r *http.Request, required, missing []string) {
+	m.logger.WithField("missing_scopes", missing).Warn("token lacks a required scope")
+	w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Bearer error="insufficient_scope", scope=%q`, strings.Join(required, " ")))
+	m.writeError(w, r, apierror.Forbidden("insufficient scope"))
+}
+
+// validatedScopesKey is the context key under which Handler records, for
+// ScopeGuard, the scopes of the token it validated. It is unexported so that
+// no other code can set it.
+type validatedScopesKey struct{}
+
+// validatedScopes are the scopes of the token Handler validated, the
+// Middleware whose Handler validated it, and the error, if any, from reading
+// its scope claims. A guard accepts only a token its own Middleware validated,
+// with that Middleware's issuer, audience and other checks.
+type validatedScopes struct {
+	by     *Middleware
+	scopes []string
+	err    error
 }
 
 // scopeClaims reads the scope (space-separated string) and scp (array of

@@ -6,6 +6,34 @@ All notable changes to backendkit are documented here. Format:
 
 ## [Unreleased]
 
+### Added
+
+- **`jwtauth`: `(*Middleware).ScopeGuard(scopes...)`**, a per-route-group scope check, so one
+  `Middleware` can serve groups with different scope needs (`RequireScopes` applies to every
+  route behind its `Middleware`). Mounted after `Handler`, it answers like `RequireScopes`: 403
+  `insufficient_scope` with a `WWW-Authenticate` header naming its scopes, through the
+  configured error writer. It reads only the scopes of the token `Handler` validated, which
+  `Handler` now records under an unexported context key once every check has passed: scopes set
+  in the context by other code (`ctxutil.WithScopes`) do not count, and a request that did not
+  pass this `Middleware`'s own `Handler`, one validated by another `Middleware` included, gets
+  401. Given no non-empty scope it rejects every request and logs an error
+  (fail closed). Additive API: new method `ScopeGuard`; `RequireScopes` is unchanged (its
+  checks now share helpers with the guard). It completes #116, from the unmerged
+  `feat/jwtauth-scopes-116` draft.
+
+### Fixed
+
+- **`jwtauth`: a nil logger no longer makes a rejection panic.** `New` accepted a nil
+  `*logrus.Entry` (its startup warnings check for it), but `Handler` dereferenced it on the first
+  rejected request, a missing token included, and `ScopeGuard`'s 401 and 403 paths would too
+  (Graphify review findings on #146). `New` now substitutes a logger that discards its output, so
+  every rejection is answered as usual.
+- **`jwtauth`: a configured scope that cannot be a scope-token is logged.** A scope given to
+  `RequireScopes` or `ScopeGuard` with a space, double quote, backslash or control character
+  (`"my-api read"`) can never be carried by a token, so every request was rejected with nothing
+  saying why. `New` and `ScopeGuard` now log an error naming it; the requirement still rejects
+  (fail closed).
+
 ## [1.31.0] - 2026-12-18
 
 Minor release on the **v1** line: one additive option, no changed signature and no changed
