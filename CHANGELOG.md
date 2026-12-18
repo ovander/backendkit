@@ -6,6 +6,12 @@ All notable changes to backendkit are documented here. Format:
 
 ## [Unreleased]
 
+## [1.32.0] - 2026-12-18
+
+Minor release on the **v1** line: one additive method, `jwtauth`'s `ScopeGuard` (#146), and two
+`jwtauth` fixes. No changed signature and no changed default. The `go` line, the importer floor,
+stays 1.26.0.
+
 ### Added
 
 - **`jwtauth`: `(*Middleware).ScopeGuard(scopes...)`**, a per-route-group scope check, so one
