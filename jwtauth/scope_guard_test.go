@@ -213,3 +213,35 @@ func TestNilLogger_RejectionsDoNotPanic(t *testing.T) {
 		})
 	}
 }
+
+// A guard trusts only its own Middleware's Handler: a token another Middleware
+// validated (another issuer or audience) does not pass it, even with the scope.
+func TestScopeGuard_OtherMiddlewaresTokenDoesNotCount(t *testing.T) {
+	key := generateTestKey(t)
+	srv := jwksServer(t, "k1", key)
+	defer srv.Close()
+	authA := jwtauth.New(srv.URL, "", testLogger(), jwtauth.WithAudience("app-a"))
+	authB := jwtauth.New(srv.URL, "", testLogger(), jwtauth.WithAudience("app-b"))
+	reached := false
+	ok := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { reached = true; w.WriteHeader(http.StatusOK) })
+	tok := signToken(t, key, "k1", jwt.MapClaims{"sub": "app:7", "aud": "app-a", "scope": "reports:read", "exp": time.Now().Add(time.Hour).Unix()})
+
+	for name, tc := range map[string]struct {
+		h    http.Handler
+		code int
+	}{
+		"own Handler":          {authA.Handler(authA.ScopeGuard("reports:read")(ok)), http.StatusOK},
+		"another Middleware's": {authA.Handler(authB.ScopeGuard("reports:read")(ok)), http.StatusUnauthorized},
+	} {
+		t.Run(name, func(t *testing.T) {
+			reached = false
+			r := httptest.NewRequest(http.MethodGet, "/", nil)
+			r.Header.Set("Authorization", "Bearer "+tok)
+			w := httptest.NewRecorder()
+			tc.h.ServeHTTP(w, r)
+			if w.Code != tc.code || reached != (tc.code == http.StatusOK) {
+				t.Errorf("code = %d (want %d), reached = %v", w.Code, tc.code, reached)
+			}
+		})
+	}
+}

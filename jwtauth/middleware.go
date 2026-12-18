@@ -312,10 +312,11 @@ func RequireScopes(scopes ...string) Option {
 //	r.Use(auth.Handler)
 //	r.With(auth.ScopeGuard("my-api:worker")).Mount("/internal", workerRouter)
 //
-// Mount it after Handler. It reads the scopes of the token Handler validated,
-// which Handler records for it alone: scopes set in the request context by
-// other code (ctxutil.WithScopes) do not count. A request that did not pass
-// Handler is rejected with 401. A token that lacks one of the scopes, or whose
+// Mount it after the same Middleware's Handler. It reads the scopes of the
+// token that Handler validated, which Handler records for it alone: scopes set
+// in the request context by other code (ctxutil.WithScopes) do not count. A
+// request that did not pass this Middleware's Handler, including one validated
+// only by another Middleware, is rejected with 401. A token that lacks one of the scopes, or whose
 // scope or scp claim has an unexpected JSON type, is rejected with 403 (RFC
 // 6750 §3.1 insufficient_scope) through the Middleware's error writer, with a
 // WWW-Authenticate header naming the guard's scopes, as with RequireScopes.
@@ -331,8 +332,8 @@ func (m *Middleware) ScopeGuard(scopes ...string) func(http.Handler) http.Handle
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			v, ok := r.Context().Value(validatedScopesKey{}).(validatedScopes)
-			if !ok {
-				m.logger.Warn("scope guard reached without a token validated by Handler")
+			if !ok || v.by != m {
+				m.logger.Warn("scope guard reached without a token validated by this Middleware's Handler")
 				m.writeError(w, r, apierror.Unauthorized("missing or invalid authorization header"))
 				return
 			}
@@ -543,6 +544,7 @@ func (m *Middleware) Handler(next http.Handler) http.Handler {
 		// Record the validated token's own scopes for ScopeGuard, under a key
 		// only this package sets, once every check above has passed.
 		ctx = context.WithValue(ctx, validatedScopesKey{}, validatedScopes{
+			by:     m,
 			scopes: append([]string(nil), claims.scopes...),
 			err:    claims.scopesErr,
 		})
@@ -678,9 +680,12 @@ func (m *Middleware) rejectInsufficientScope(w http.ResponseWriter, r *http.Requ
 // no other code can set it.
 type validatedScopesKey struct{}
 
-// validatedScopes are the scopes of the token Handler validated and the error,
-// if any, from reading its scope claims.
+// validatedScopes are the scopes of the token Handler validated, the
+// Middleware whose Handler validated it, and the error, if any, from reading
+// its scope claims. A guard accepts only a token its own Middleware validated,
+// with that Middleware's issuer, audience and other checks.
 type validatedScopes struct {
+	by     *Middleware
 	scopes []string
 	err    error
 }
