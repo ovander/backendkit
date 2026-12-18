@@ -326,10 +326,10 @@ func RequireScopes(scopes ...string) Option {
 // when ScopeGuard is called.
 func (m *Middleware) ScopeGuard(scopes ...string) func(http.Handler) http.Handler {
 	required := normalizeScopes(scopes)
-	if len(required) == 0 && m.logger != nil {
+	if len(required) == 0 {
 		m.logger.Error("jwtauth: ScopeGuard was given no valid scope — every request is rejected")
 	}
-	if bad := invalidScopeTokens(required); len(bad) > 0 && m.logger != nil {
+	if bad := invalidScopeTokens(required); len(bad) > 0 {
 		m.logger.Errorf("jwtauth: ScopeGuard was given scopes that are not valid scope-tokens %q — no token can carry them, every request is rejected", bad)
 	}
 	return func(next http.Handler) http.Handler {
@@ -447,22 +447,22 @@ func New(jwksURL, issuer string, logger *logrus.Entry, opts ...Option) *Middlewa
 	for _, opt := range opts {
 		opt(m)
 	}
-	if issuer == "" && logger != nil {
+	if issuer == "" {
 		logger.Warn("jwtauth: issuer validation disabled (empty issuer) — set issuer to enforce the iss claim")
 	}
-	if !m.audienceSet && logger != nil {
+	if !m.audienceSet {
 		logger.Warn("jwtauth: audience validation disabled — pass WithAudience(clientID), or tokens issued to other applications on the same issuer are accepted, with their role")
 	}
-	if m.audienceSet && len(m.audiences) == 0 && logger != nil {
+	if m.audienceSet && len(m.audiences) == 0 {
 		logger.Error("jwtauth: WithAudiences was given no audience — every token is rejected")
 	}
-	if m.requiredScopesSet && len(m.requiredScopes) == 0 && logger != nil {
+	if m.requiredScopesSet && len(m.requiredScopes) == 0 {
 		logger.Error("jwtauth: RequireScopes was given no scope — every token is rejected")
 	}
-	if bad := invalidScopeTokens(m.requiredScopes); len(bad) > 0 && logger != nil {
+	if bad := invalidScopeTokens(m.requiredScopes); len(bad) > 0 {
 		logger.Errorf("jwtauth: RequireScopes was given scopes that are not valid scope-tokens %q — no token can carry them, every token is rejected", bad)
 	}
-	if m.tenantClaimSet && m.tenantClaim == "" && logger != nil {
+	if m.tenantClaimSet && m.tenantClaim == "" {
 		logger.Error("jwtauth: WithTenantClaim was given an empty claim name — every token is rejected")
 	}
 	return m
