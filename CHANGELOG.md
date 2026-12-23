@@ -6,6 +6,12 @@ All notable changes to backendkit are documented here. Format:
 
 ## [Unreleased]
 
+## [1.32.1] - 2026-12-23
+
+Patch release on the **v1** line: one `jwtauth` fix, a cold middleware's first burst of requests
+waits for the first JWKS fetch instead of being refused (GPWA#2001, #151). No API change, no changed
+default. The `go` line, the importer floor, stays 1.26.0.
+
 ### Fixed
 
 - **`jwtauth`: a cold middleware no longer refuses the requests that arrive during its first JWKS
