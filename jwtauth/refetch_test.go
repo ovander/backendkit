@@ -220,3 +220,70 @@ func TestHandler_TokenWithoutExp_Rejected(t *testing.T) {
 		t.Fatalf("token with exp: expected 200, got %d", code)
 	}
 }
+
+// (d) A cold middleware: calls that arrive while the first JWKS fetch is still
+// in flight wait for it instead of failing, and the burst still costs exactly
+// one fetch (GPWA#2001: the first page after a restart answered 401 11 times
+// out of 12).
+func TestJWKSRefetch_ColdBurstWaitsForTheFirstFetch(t *testing.T) {
+	key := generateTestKey(t)
+	js := newCountingJWKS(t, 200*time.Millisecond, map[string]*rsa.PrivateKey{"k1": key})
+	m := jwtauth.New(js.srv.URL, "", testLogger())
+	tok := signToken(t, key, "k1", validClaims("42"))
+
+	const n = 12
+	codes := make([]int, n)
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			codes[i] = driveToken(m, tok)
+		}(i)
+		time.Sleep(5 * time.Millisecond)
+	}
+	wg.Wait()
+
+	for i, c := range codes {
+		if c != http.StatusOK {
+			t.Errorf("call %d on a cold middleware: got %d, want 200 (it should wait for the first fetch)", i, c)
+		}
+	}
+	if got := js.count(); got != 1 {
+		t.Fatalf("expected exactly 1 JWKS fetch for the burst, got %d", got)
+	}
+}
+
+// (e) Waiting for the fetch in flight must not open a way around the cooldown:
+// unknown kids that arrive during a cold middleware's first fetch wait for it,
+// are still rejected, and cause no fetch of their own.
+func TestJWKSRefetch_UnknownKidDuringFirstFetchAddsNoFetch(t *testing.T) {
+	key := generateTestKey(t)
+	js := newCountingJWKS(t, 200*time.Millisecond, map[string]*rsa.PrivateKey{"k1": key})
+	m := jwtauth.New(js.srv.URL, "", testLogger())
+
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		if code := driveToken(m, signToken(t, key, "k1", validClaims("42"))); code != http.StatusOK {
+			t.Errorf("valid token on a cold middleware: got %d, want 200", code)
+		}
+	}()
+	time.Sleep(20 * time.Millisecond) // the first fetch is now in flight
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			tok := signToken(t, key, "in-flight-miss-"+string(rune('a'+i)), validClaims("42"))
+			if code := driveToken(m, tok); code != http.StatusUnauthorized {
+				t.Errorf("unknown kid during the first fetch: got %d, want 401", code)
+			}
+		}(i)
+	}
+	wg.Wait()
+
+	if got := js.count(); got != 1 {
+		t.Fatalf("expected exactly 1 JWKS fetch, got %d", got)
+	}
+}
