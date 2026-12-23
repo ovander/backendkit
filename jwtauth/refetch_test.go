@@ -311,8 +311,14 @@ func TestJWKSRefetch_WaiterStopsWhenItsRequestEnds(t *testing.T) {
 	m := jwtauth.New(js.srv.URL, "", testLogger())
 	tok := signToken(t, key, "k1", validClaims("42"))
 
-	go driveToken(m, tok) // starts the first fetch
+	first := make(chan int)
+	go func() { first <- driveToken(m, tok) }() // starts the first fetch
 	waitForFetches(t, js, 1)
+	defer func() {
+		if c := <-first; c != http.StatusOK {
+			t.Errorf("the request that started the fetch: got %d, want 200", c)
+		}
+	}()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
@@ -326,5 +332,35 @@ func TestJWKSRefetch_WaiterStopsWhenItsRequestEnds(t *testing.T) {
 	}
 	if w.Code != http.StatusUnauthorized {
 		t.Fatalf("a request that gave up waiting: got %d, want 401", w.Code)
+	}
+}
+
+// (g) Only a cold middleware waits. Once keys are loaded, an unknown kid that
+// arrives while a later refetch is in flight is rejected at once, as before:
+// random-kid tokens cannot pile up behind a slow JWKS fetch.
+func TestJWKSRefetch_WarmMiddlewareDoesNotWaitForARefetch(t *testing.T) {
+	key := generateTestKey(t)
+	js := newCountingJWKS(t, 300*time.Millisecond, map[string]*rsa.PrivateKey{"k1": key})
+	m := jwtauth.New(js.srv.URL, "", testLogger(), jwtauth.WithMinRefetchInterval(20*time.Millisecond))
+
+	if code := driveToken(m, signToken(t, key, "k1", validClaims("42"))); code != http.StatusOK {
+		t.Fatalf("valid token: got %d, want 200", code)
+	}
+	time.Sleep(40 * time.Millisecond) // past the cooldown: the next miss refetches
+
+	done := make(chan int)
+	go func() { done <- driveToken(m, signToken(t, key, "rotated-a", validClaims("42"))) }()
+	waitForFetches(t, js, 2) // that refetch is in flight
+
+	start := time.Now()
+	code := driveToken(m, signToken(t, key, "rotated-b", validClaims("42")))
+	if took := time.Since(start); took > 150*time.Millisecond {
+		t.Errorf("a warm middleware made an unknown kid wait %v for a refetch; it should be rejected at once", took)
+	}
+	if code != http.StatusUnauthorized {
+		t.Errorf("unknown kid on a warm middleware: got %d, want 401", code)
+	}
+	if c := <-done; c != http.StatusUnauthorized {
+		t.Errorf("the refetching unknown kid: got %d, want 401", c)
 	}
 }
