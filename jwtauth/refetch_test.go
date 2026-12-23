@@ -364,3 +364,39 @@ func TestJWKSRefetch_WarmMiddlewareDoesNotWaitForARefetch(t *testing.T) {
 		t.Errorf("the refetching unknown kid: got %d, want 401", c)
 	}
 }
+
+// (h) The same holds for a request that joins the fetch through single-flight
+// rather than through the cooldown wait: with a cooldown too short to matter,
+// every miss joins the fetch in flight, and a cancelled one must still stop.
+func TestJWKSRefetch_SingleFlightJoinerStopsWhenItsRequestEnds(t *testing.T) {
+	key := generateTestKey(t)
+	js := newCountingJWKS(t, time.Second, map[string]*rsa.PrivateKey{"k1": key})
+	m := jwtauth.New(js.srv.URL, "", testLogger(), jwtauth.WithMinRefetchInterval(time.Nanosecond))
+	tok := signToken(t, key, "k1", validClaims("42"))
+
+	first := make(chan int)
+	go func() { first <- driveToken(m, tok) }() // starts the first fetch
+	waitForFetches(t, js, 1)
+	defer func() {
+		if c := <-first; c != http.StatusOK {
+			t.Errorf("the request that started the fetch: got %d, want 200", c)
+		}
+	}()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	r := httptest.NewRequest(http.MethodGet, "/", nil).WithContext(ctx)
+	r.Header.Set("Authorization", "Bearer "+tok)
+	w := httptest.NewRecorder()
+	start := time.Now()
+	m.Handler(okHandler()).ServeHTTP(w, r)
+	if took := time.Since(start); took > 500*time.Millisecond {
+		t.Fatalf("a cancelled request waited %v inside single-flight; it should stop with its context", took)
+	}
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("a request that gave up waiting: got %d, want 401", w.Code)
+	}
+	if got := js.count(); got != 1 {
+		t.Fatalf("expected the joiner to add no fetch, got %d fetches", got)
+	}
+}

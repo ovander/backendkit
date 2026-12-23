@@ -808,7 +808,7 @@ func stringClaim(tokenString, name string) (string, error) {
 	return v, nil
 }
 
-// getKey resolves kid. ctx bounds only the wait for a refetch already in flight;
+// getKey resolves kid. ctx bounds only how long this call waits for a refetch;
 // the refetch itself is shared and runs to its own HTTP timeout.
 func (m *Middleware) getKey(ctx context.Context, kid string) (*rsa.PublicKey, error) {
 	m.mu.RLock()
@@ -864,8 +864,10 @@ func (m *Middleware) getKey(ctx context.Context, kid string) (*rsa.PublicKey, er
 	}
 
 	// Single-flight: coalesce concurrent refetches so N simultaneous misses
-	// trigger a single outbound JWKS fetch.
-	_, err, _ := m.sf.Do("jwks-refetch", func() (interface{}, error) {
+	// trigger a single outbound JWKS fetch. DoChan runs the fetch on its own
+	// goroutine, so a caller whose request ends stops waiting while the fetch
+	// carries on for the others.
+	ch := m.sf.DoChan("jwks-refetch", func() (interface{}, error) {
 		done := make(chan struct{})
 		m.mu.Lock()
 		m.lastRefetchAttempt = time.Now()
@@ -879,6 +881,13 @@ func (m *Middleware) getKey(ctx context.Context, kid string) (*rsa.PublicKey, er
 		}()
 		return nil, m.fetchJWKS()
 	})
+	var err error
+	select {
+	case res := <-ch:
+		err = res.Err
+	case <-ctx.Done():
+		return nil, fmt.Errorf("kid %q: gave up waiting for the JWKS fetch: %w", kid, ctx.Err())
+	}
 	if err != nil {
 		if ok {
 			m.logger.WithError(err).Warn("JWKS refresh failed, using cached key")
