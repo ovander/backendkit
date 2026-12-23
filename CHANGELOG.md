@@ -6,6 +6,20 @@ All notable changes to backendkit are documented here. Format:
 
 ## [Unreleased]
 
+### Fixed
+
+- **`jwtauth`: a cold middleware no longer refuses the requests that arrive during its first JWKS
+  fetch.** The refetch arms the cooldown when it starts, so every request that reached `getKey`
+  while that fetch was in flight read the cooldown, found no key and got 401 "token invalid" without
+  waiting: after each restart, the first page's parallel calls failed (11 of 12 in GPWA#2001's
+  measurement). While the middleware has no keys yet, a miss inside the cooldown now waits for the
+  refetch that is still running and then reads the keys again; once keys are loaded, an unknown
+  `kid` is rejected at once as before, so random kids cannot pile up behind a slow fetch. Waiting
+  starts no fetch, so an unknown `kid` still cannot reach the JWKS endpoint more than once per
+  cooldown, and a miss after the fetch has ended is rejected at once as before. A waiting request
+  also stops when its own context ends (the client went away), rather than holding on until the
+  fetch returns. No API change.
+
 ## [1.32.0] - 2026-12-18
 
 Minor release on the **v1** line: one additive method, `jwtauth`'s `ScopeGuard` (#146), and two

@@ -160,6 +160,9 @@ type Middleware struct {
 	lastFetch          time.Time
 	lastRefetchAttempt time.Time
 	negativeCache      map[string]time.Time // kid → time it was last seen unknown
+	// refetchDone is non-nil while a refetch runs and is closed when it ends, so
+	// a miss inside the cooldown on a cold middleware can wait for it.
+	refetchDone chan struct{}
 }
 
 // Option configures optional Middleware behaviour. Pass options to New.
@@ -391,8 +394,11 @@ func WithLeeway(d time.Duration) Option {
 // WithMinRefetchInterval sets the minimum interval between outbound JWKS
 // refetches (default 15s). Within this window a token bearing an unknown kid is
 // rejected without a network fetch, so an attacker cannot turn unknown-kid
-// tokens into one outbound request per attempt. Set a small value in tests that
-// need a rotated key to resolve quickly. A non-positive value is ignored.
+// tokens into one outbound request per attempt. While a middleware has no keys
+// yet, a token that arrives during the refetch in flight waits for it, so its
+// first burst of requests is answered once the first JWKS fetch returns. Set a
+// small value in tests that need a rotated key to resolve quickly. A
+// non-positive value is ignored.
 func WithMinRefetchInterval(d time.Duration) Option {
 	return func(m *Middleware) {
 		if d > 0 {
@@ -478,7 +484,7 @@ func (m *Middleware) Handler(next http.Handler) http.Handler {
 			return
 		}
 
-		claims, err := m.validateToken(token)
+		claims, err := m.validateToken(r.Context(), token)
 		if err != nil {
 			m.logger.WithError(err).Warn("token validation failed")
 			m.writeError(w, r, apierror.Unauthorized("invalid or expired token"))
@@ -618,7 +624,7 @@ func extractBearer(r *http.Request) (string, error) {
 	return parts[1], nil
 }
 
-func (m *Middleware) validateToken(tokenString string) (*SocrateClaims, error) {
+func (m *Middleware) validateToken(ctx context.Context, tokenString string) (*SocrateClaims, error) {
 	claims := &SocrateClaims{}
 	opts := []jwt.ParserOption{
 		jwt.WithValidMethods([]string{"RS256"}),
@@ -646,7 +652,7 @@ func (m *Middleware) validateToken(tokenString string) (*SocrateClaims, error) {
 		if !ok || kid == "" {
 			return nil, fmt.Errorf("token missing kid header")
 		}
-		return m.getKey(kid)
+		return m.getKey(ctx, kid)
 	}, opts...)
 
 	if err != nil || !tok.Valid {
@@ -802,13 +808,21 @@ func stringClaim(tokenString, name string) (string, error) {
 	return v, nil
 }
 
-func (m *Middleware) getKey(kid string) (*rsa.PublicKey, error) {
+// getKey resolves kid. ctx bounds only how long this call waits for a refetch;
+// the refetch itself is shared and runs to its own HTTP timeout.
+func (m *Middleware) getKey(ctx context.Context, kid string) (*rsa.PublicKey, error) {
 	m.mu.RLock()
 	key, ok := m.keys[kid]
 	expired := time.Since(m.lastFetch) > m.cacheTTL
 	inCooldown := time.Since(m.lastRefetchAttempt) < m.minRefetchInterval
 	negAt, negged := m.negativeCache[kid]
 	negFresh := negged && time.Since(negAt) < m.negativeCacheTTL
+	// Only a cold middleware (no keys yet) waits for the refetch in flight; a warm
+	// one keeps rejecting an unknown kid at once, so random kids cannot pile up.
+	var inFlight chan struct{}
+	if len(m.keys) == 0 {
+		inFlight = m.refetchDone
+	}
 	m.mu.RUnlock()
 
 	// Fast path: a fresh, known key.
@@ -826,22 +840,54 @@ func (m *Middleware) getKey(kid string) (*rsa.PublicKey, error) {
 	// hit the network. A miss here means an unknown kid cannot force an outbound
 	// fetch per request; a stale-but-present key is still served rather than
 	// dropped. The first miss AFTER the window triggers exactly one refetch, so a
-	// legitimately rotated kid still resolves.
+	// legitimately rotated kid still resolves. On a cold middleware, a miss while
+	// that refetch is still running (the first burst) waits for it rather than
+	// failing: waiting starts no fetch of its own.
 	if inCooldown {
 		if ok {
 			return key, nil
+		}
+		if inFlight != nil {
+			select {
+			case <-inFlight:
+			case <-ctx.Done():
+				return nil, fmt.Errorf("kid %q: gave up waiting for the JWKS fetch: %w", kid, ctx.Err())
+			}
+			m.mu.RLock()
+			key, ok = m.keys[kid]
+			m.mu.RUnlock()
+			if ok {
+				return key, nil
+			}
 		}
 		return nil, fmt.Errorf("kid %q not found in JWKS", kid)
 	}
 
 	// Single-flight: coalesce concurrent refetches so N simultaneous misses
-	// trigger a single outbound JWKS fetch.
-	_, err, _ := m.sf.Do("jwks-refetch", func() (interface{}, error) {
+	// trigger a single outbound JWKS fetch. DoChan runs the fetch on its own
+	// goroutine, so a caller whose request ends stops waiting while the fetch
+	// carries on for the others.
+	ch := m.sf.DoChan("jwks-refetch", func() (interface{}, error) {
+		done := make(chan struct{})
 		m.mu.Lock()
 		m.lastRefetchAttempt = time.Now()
+		m.refetchDone = done
 		m.mu.Unlock()
+		defer func() {
+			m.mu.Lock()
+			m.refetchDone = nil
+			m.mu.Unlock()
+			close(done)
+		}()
 		return nil, m.fetchJWKS()
 	})
+	var err error
+	select {
+	case res := <-ch:
+		err = res.Err
+	case <-ctx.Done():
+		return nil, fmt.Errorf("kid %q: gave up waiting for the JWKS fetch: %w", kid, ctx.Err())
+	}
 	if err != nil {
 		if ok {
 			m.logger.WithError(err).Warn("JWKS refresh failed, using cached key")
