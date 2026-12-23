@@ -311,8 +311,14 @@ func TestJWKSRefetch_WaiterStopsWhenItsRequestEnds(t *testing.T) {
 	m := jwtauth.New(js.srv.URL, "", testLogger())
 	tok := signToken(t, key, "k1", validClaims("42"))
 
-	go driveToken(m, tok) // starts the first fetch
+	first := make(chan int)
+	go func() { first <- driveToken(m, tok) }() // starts the first fetch
 	waitForFetches(t, js, 1)
+	defer func() {
+		if c := <-first; c != http.StatusOK {
+			t.Errorf("the request that started the fetch: got %d, want 200", c)
+		}
+	}()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
