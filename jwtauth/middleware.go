@@ -161,7 +161,7 @@ type Middleware struct {
 	lastRefetchAttempt time.Time
 	negativeCache      map[string]time.Time // kid → time it was last seen unknown
 	// refetchDone is non-nil while a refetch runs and is closed when it ends, so
-	// a miss inside the cooldown can wait for it instead of failing.
+	// a miss inside the cooldown on a cold middleware can wait for it.
 	refetchDone chan struct{}
 }
 
@@ -394,11 +394,11 @@ func WithLeeway(d time.Duration) Option {
 // WithMinRefetchInterval sets the minimum interval between outbound JWKS
 // refetches (default 15s). Within this window a token bearing an unknown kid is
 // rejected without a network fetch, so an attacker cannot turn unknown-kid
-// tokens into one outbound request per attempt. A token that arrives while a
-// refetch is still running waits for it, so a cold middleware's first burst of
-// requests is answered once the first JWKS fetch returns. Set a small value in
-// tests that need a rotated key to resolve quickly. A non-positive value is
-// ignored.
+// tokens into one outbound request per attempt. While a middleware has no keys
+// yet, a token that arrives during the refetch in flight waits for it, so its
+// first burst of requests is answered once the first JWKS fetch returns. Set a
+// small value in tests that need a rotated key to resolve quickly. A
+// non-positive value is ignored.
 func WithMinRefetchInterval(d time.Duration) Option {
 	return func(m *Middleware) {
 		if d > 0 {
@@ -817,7 +817,12 @@ func (m *Middleware) getKey(ctx context.Context, kid string) (*rsa.PublicKey, er
 	inCooldown := time.Since(m.lastRefetchAttempt) < m.minRefetchInterval
 	negAt, negged := m.negativeCache[kid]
 	negFresh := negged && time.Since(negAt) < m.negativeCacheTTL
-	inFlight := m.refetchDone
+	// Only a cold middleware (no keys yet) waits for the refetch in flight; a warm
+	// one keeps rejecting an unknown kid at once, so random kids cannot pile up.
+	var inFlight chan struct{}
+	if len(m.keys) == 0 {
+		inFlight = m.refetchDone
+	}
 	m.mu.RUnlock()
 
 	// Fast path: a fresh, known key.
@@ -835,9 +840,9 @@ func (m *Middleware) getKey(ctx context.Context, kid string) (*rsa.PublicKey, er
 	// hit the network. A miss here means an unknown kid cannot force an outbound
 	// fetch per request; a stale-but-present key is still served rather than
 	// dropped. The first miss AFTER the window triggers exactly one refetch, so a
-	// legitimately rotated kid still resolves. A miss while that refetch is still
-	// running (a cold middleware's first burst) waits for it rather than failing:
-	// waiting starts no fetch of its own.
+	// legitimately rotated kid still resolves. On a cold middleware, a miss while
+	// that refetch is still running (the first burst) waits for it rather than
+	// failing: waiting starts no fetch of its own.
 	if inCooldown {
 		if ok {
 			return key, nil
