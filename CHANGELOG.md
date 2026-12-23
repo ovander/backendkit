@@ -21,7 +21,8 @@ default. The `go` line, the importer floor, stays 1.26.0.
   GPWA#2001's measurement). A miss inside the cooldown now waits for a refetch that is still
   running and then reads the keys again. Waiting starts no fetch, so an unknown `kid` still
   cannot reach the JWKS endpoint more than once per cooldown, and a miss after the fetch has
-  ended is rejected at once as before. No API change.
+  ended is rejected at once as before. A waiting request also stops when its own context ends (the
+  client went away), rather than holding on until the fetch returns. No API change.
 
 ## [1.32.0] - 2026-12-18
 

@@ -5,6 +5,7 @@ package jwtauth_test
 // exp-required check (audit M-2).
 
 import (
+	"context"
 	"crypto/rsa"
 	"encoding/base64"
 	"encoding/json"
@@ -270,7 +271,7 @@ func TestJWKSRefetch_UnknownKidDuringFirstFetchAddsNoFetch(t *testing.T) {
 			t.Errorf("valid token on a cold middleware: got %d, want 200", code)
 		}
 	}()
-	time.Sleep(20 * time.Millisecond) // the first fetch is now in flight
+	waitForFetches(t, js, 1) // the valid token's fetch is in flight, so the unknown kids below only wait
 	for i := 0; i < 8; i++ {
 		wg.Add(1)
 		go func(i int) {
@@ -285,5 +286,45 @@ func TestJWKSRefetch_UnknownKidDuringFirstFetchAddsNoFetch(t *testing.T) {
 
 	if got := js.count(); got != 1 {
 		t.Fatalf("expected exactly 1 JWKS fetch, got %d", got)
+	}
+}
+
+// waitForFetches blocks until the JWKS server has received n requests, so a
+// test knows the first fetch is in flight without relying on a sleep.
+func waitForFetches(t *testing.T, js *countingJWKS, n int64) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for js.count() < n {
+		if time.Now().After(deadline) {
+			t.Fatalf("JWKS server saw %d fetches, waited for %d", js.count(), n)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// (f) A request waiting for the fetch in flight stops waiting when its own
+// context ends (the client went away), instead of holding on until the fetch
+// returns.
+func TestJWKSRefetch_WaiterStopsWhenItsRequestEnds(t *testing.T) {
+	key := generateTestKey(t)
+	js := newCountingJWKS(t, time.Second, map[string]*rsa.PrivateKey{"k1": key})
+	m := jwtauth.New(js.srv.URL, "", testLogger())
+	tok := signToken(t, key, "k1", validClaims("42"))
+
+	go driveToken(m, tok) // starts the first fetch
+	waitForFetches(t, js, 1)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	r := httptest.NewRequest(http.MethodGet, "/", nil).WithContext(ctx)
+	r.Header.Set("Authorization", "Bearer "+tok)
+	w := httptest.NewRecorder()
+	start := time.Now()
+	m.Handler(okHandler()).ServeHTTP(w, r)
+	if took := time.Since(start); took > 500*time.Millisecond {
+		t.Fatalf("a cancelled request waited %v for the fetch in flight; it should stop with its context", took)
+	}
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("a request that gave up waiting: got %d, want 401", w.Code)
 	}
 }

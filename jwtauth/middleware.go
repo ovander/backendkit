@@ -484,7 +484,7 @@ func (m *Middleware) Handler(next http.Handler) http.Handler {
 			return
 		}
 
-		claims, err := m.validateToken(token)
+		claims, err := m.validateToken(r.Context(), token)
 		if err != nil {
 			m.logger.WithError(err).Warn("token validation failed")
 			m.writeError(w, r, apierror.Unauthorized("invalid or expired token"))
@@ -624,7 +624,7 @@ func extractBearer(r *http.Request) (string, error) {
 	return parts[1], nil
 }
 
-func (m *Middleware) validateToken(tokenString string) (*SocrateClaims, error) {
+func (m *Middleware) validateToken(ctx context.Context, tokenString string) (*SocrateClaims, error) {
 	claims := &SocrateClaims{}
 	opts := []jwt.ParserOption{
 		jwt.WithValidMethods([]string{"RS256"}),
@@ -652,7 +652,7 @@ func (m *Middleware) validateToken(tokenString string) (*SocrateClaims, error) {
 		if !ok || kid == "" {
 			return nil, fmt.Errorf("token missing kid header")
 		}
-		return m.getKey(kid)
+		return m.getKey(ctx, kid)
 	}, opts...)
 
 	if err != nil || !tok.Valid {
@@ -808,7 +808,9 @@ func stringClaim(tokenString, name string) (string, error) {
 	return v, nil
 }
 
-func (m *Middleware) getKey(kid string) (*rsa.PublicKey, error) {
+// getKey resolves kid. ctx bounds only the wait for a refetch already in flight;
+// the refetch itself is shared and runs to its own HTTP timeout.
+func (m *Middleware) getKey(ctx context.Context, kid string) (*rsa.PublicKey, error) {
 	m.mu.RLock()
 	key, ok := m.keys[kid]
 	expired := time.Since(m.lastFetch) > m.cacheTTL
@@ -841,7 +843,11 @@ func (m *Middleware) getKey(kid string) (*rsa.PublicKey, error) {
 			return key, nil
 		}
 		if inFlight != nil {
-			<-inFlight
+			select {
+			case <-inFlight:
+			case <-ctx.Done():
+				return nil, fmt.Errorf("kid %q: gave up waiting for the JWKS fetch: %w", kid, ctx.Err())
+			}
 			m.mu.RLock()
 			key, ok = m.keys[kid]
 			m.mu.RUnlock()
