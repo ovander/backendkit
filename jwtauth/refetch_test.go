@@ -271,7 +271,7 @@ func TestJWKSRefetch_UnknownKidDuringFirstFetchAddsNoFetch(t *testing.T) {
 			t.Errorf("valid token on a cold middleware: got %d, want 200", code)
 		}
 	}()
-	time.Sleep(20 * time.Millisecond) // the first fetch is now in flight
+	waitForFetches(t, js, 1) // the valid token's fetch is in flight, so the unknown kids below only wait
 	for i := 0; i < 8; i++ {
 		wg.Add(1)
 		go func(i int) {
